@@ -38,9 +38,10 @@ def ask_gemini(animal):
         "साथ में Instagram के लिए एक छोटा कैप्शन और 5 हैशटैग दो। "
         'सिर्फ JSON दो: {"line": "...", "caption": "..."}'
     )
-    models = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.6-flash",
+              "gemini-3.5-flash", "gemini-3.7-flash", "gemini-flash-latest"]
     last_error = None
-    for attempt in range(4):
+    for attempt in range(3):
         for model in models:
             try:
                 r = requests.post(
@@ -50,7 +51,7 @@ def ask_gemini(animal):
                         "contents": [{"parts": [{"text": prompt}]}],
                         "generationConfig": {"responseMimeType": "application/json"},
                     },
-                    timeout=60,
+                    timeout=30,
                 )
                 r.raise_for_status()
                 text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
