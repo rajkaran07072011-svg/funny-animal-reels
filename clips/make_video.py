@@ -20,14 +20,6 @@ VOICE = "hi-IN-MadhurNeural"
 ANIMALS = {
     "बिल्ली": "🐱",
     "कुत्ता": "🐶",
-    "बंदर": "🐵",
-    "गाय": "🐮",
-    "तोता": "🦜",
-    "हाथी": "🐘",
-    "बकरी": "🐐",
-    "मुर्गा": "🐔",
-    "भालू": "🐻",
-    "पांडा": "🐼",
 }
 
 
@@ -75,11 +67,48 @@ def find_font(name, fallback=None):
     raise FileNotFoundError(name)
 
 
-def load_emoji(ch):
+PW, PH = 640, 760
+
+
+def fetch_photo(animal):
+    """असली फोटो: बिल्ली (cataas.com) और कुत्ता (dog.ceo), दोनों फ्री और बिना key के।"""
+    import io
+    try:
+        if animal == "बिल्ली":
+            url = "https://cataas.com/cat"
+        else:
+            r = requests.get("https://dog.ceo/api/breeds/image/random", timeout=30)
+            r.raise_for_status()
+            url = r.json()["message"]
+        r = requests.get(url, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
+        r.raise_for_status()
+        img = Image.open(io.BytesIO(r.content))
+        img.seek(0)
+        img = img.convert("RGB")
+        if img.width < 200 or img.height < 200:
+            return None
+        return img
+    except Exception as e:
+        print("फोटो नहीं मिला:", e)
+        return None
+
+
+def emoji_fallback(ch):
     font = ImageFont.truetype(find_font("NotoColorEmoji.ttf"), 109)
-    im = Image.new("RGBA", (136, 128), (0, 0, 0, 0))
-    ImageDraw.Draw(im).text((0, 0), ch, font=font, embedded_color=True)
-    return im.resize((476, 448), Image.LANCZOS)
+    em = Image.new("RGBA", (136, 128), (0, 0, 0, 0))
+    ImageDraw.Draw(em).text((0, 0), ch, font=font, embedded_color=True)
+    em = em.resize((476, 448), Image.LANCZOS)
+    img = Image.new("RGB", (PW, PH), "#FFE7A0")
+    img.paste(em, ((PW - 476) // 2, (PH - 448) // 2), em)
+    return img
+
+
+def prepare_photo(img):
+    tw, th = int(PW * 1.3), int(PH * 1.3)
+    sc = max(tw / img.width, th / img.height)
+    img = img.resize((int(img.width * sc) + 1, int(img.height * sc) + 1), Image.LANCZOS)
+    left, top = (img.width - tw) // 2, (img.height - th) // 2
+    return img.crop((left, top, left + tw, top + th))
 
 
 def load_text_font(size):
@@ -132,7 +161,7 @@ def draw_caption(img, chunk, current, font):
         cur.append((idx, word, w))
     if cur:
         lines.append((cur, cur_w))
-    y = 820
+    y = 900
     for items, total_w in lines:
         x = (W - total_w) / 2
         for idx, word, w in items:
@@ -155,11 +184,14 @@ async def make_audio(text, path):
     await edge_tts.Communicate(text, VOICE).save(path)
 
 
-def render_video(emoji_ch, line, audio, out):
+def render_video(photo_img, line, audio, out):
     total = audio_duration(audio) + 0.6
     words = line.split()
     times = word_times(words, total - 0.6)
-    emoji = load_emoji(emoji_ch)
+    photo = prepare_photo(photo_img)
+    tw, th = photo.size
+    mask = Image.new("L", (PW, PH), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, PW, PH), radius=40, fill=255)
     font = load_text_font(64)
     hue0 = random.random()
     seeds = [(random.random(), random.randint(25, 80), random.uniform(0.6, 1.4))
@@ -178,12 +210,15 @@ def render_video(emoji_ch, line, audio, out):
         img = background(t, hue0)
         draw_bubbles(img, t, seeds)
 
-        pulse = 1 + 0.06 * math.sin(t * 6)
-        size = (int(emoji.width * pulse), int(emoji.height * pulse))
-        e = emoji.resize(size, Image.BICUBIC).rotate(
-            math.sin(t * 3) * 9, resample=Image.BICUBIC, expand=True)
-        bounce = abs(math.sin(t * 4)) * 90
-        img.paste(e, ((W - e.width) // 2, int(300 - bounce - (e.height - 448) / 2)), e)
+        z = 1 + 0.15 * (t / total)
+        cw, ch = tw / z, th / z
+        x0 = max(0, min(tw - cw, tw / 2 - cw / 2 + math.sin(t * 0.7) * 25))
+        y0 = max(0, min(th - ch, th / 2 - ch / 2))
+        p = photo.resize((PW, PH), Image.BILINEAR, box=(x0, y0, x0 + cw, y0 + ch))
+        px, py = (W - PW) // 2, int(90 + math.sin(t * 3) * 8)
+        ImageDraw.Draw(img).rounded_rectangle(
+            (px - 10, py - 10, px + PW + 10, py + PH + 10), radius=50, fill="white")
+        img.paste(p, (px, py), mask)
 
         current = next((i for i, (a, b) in enumerate(times) if a <= t < b), len(words) - 1)
         start = (current // 4) * 4
@@ -201,7 +236,8 @@ def main():
     print("डायलॉग:", data["line"])
 
     asyncio.run(make_audio(data["line"], "voice.mp3"))
-    render_video(emoji, data["line"], "voice.mp3", "reel.mp4")
+    photo = fetch_photo(animal) or emoji_fallback(emoji)
+    render_video(photo, data["line"], "voice.mp3", "reel.mp4")
 
     with open("caption.txt", "w", encoding="utf-8") as f:
         f.write(data["caption"])
