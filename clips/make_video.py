@@ -18,8 +18,16 @@ FPS = 24
 VOICE = "hi-IN-MadhurNeural"
 
 ANIMALS = {
-    "बिल्ली": "🐱",
-    "कुत्ता": "🐶",
+    "बिल्ली": ("🐱", "cat"),
+    "कुत्ता": ("🐶", "dog"),
+    "बंदर": ("🐵", "monkey"),
+    "गाय": ("🐮", "cow"),
+    "तोता": ("🦜", "parrot"),
+    "हाथी": ("🐘", "elephant"),
+    "बकरी": ("🐐", "goat"),
+    "मुर्गा": ("🐔", "rooster"),
+    "भालू": ("🐻", "bear"),
+    "पांडा": ("🐼", "panda"),
 }
 
 
@@ -70,27 +78,57 @@ def find_font(name, fallback=None):
 PW, PH = 640, 760
 
 
-def fetch_photo(animal):
-    """असली फोटो: बिल्ली (cataas.com) और कुत्ता (dog.ceo), दोनों फ्री और बिना key के।"""
+def _download(url):
     import io
-    try:
-        if animal == "बिल्ली":
-            url = "https://cataas.com/cat"
-        else:
-            r = requests.get("https://dog.ceo/api/breeds/image/random", timeout=30)
-            r.raise_for_status()
-            url = r.json()["message"]
-        r = requests.get(url, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
-        r.raise_for_status()
-        img = Image.open(io.BytesIO(r.content))
-        img.seek(0)
-        img = img.convert("RGB")
-        if img.width < 200 or img.height < 200:
-            return None
-        return img
-    except Exception as e:
-        print("फोटो नहीं मिला:", e)
+    r = requests.get(url, timeout=60, headers={"User-Agent": "Mozilla/5.0"})
+    r.raise_for_status()
+    img = Image.open(io.BytesIO(r.content))
+    img.seek(0)
+    img = img.convert("RGB")
+    if img.width < 200 or img.height < 200:
+        raise ValueError("फोटो बहुत छोटी है")
+    return img
+
+
+def photo_from_pexels(eng):
+    key = os.environ.get("PEXELS_API_KEY")
+    if not key:
         return None
+    r = requests.get(
+        "https://api.pexels.com/v1/search",
+        params={"query": f"funny {eng}", "orientation": "portrait", "per_page": 40},
+        headers={"Authorization": key},
+        timeout=30,
+    )
+    r.raise_for_status()
+    photos = r.json().get("photos", [])
+    if not photos:
+        return None
+    pick = random.choice(photos)
+    print("Pexels फोटो:", pick.get("photographer"), pick.get("url"))
+    return _download(pick["src"].get("large2x") or pick["src"]["large"])
+
+
+def photo_free_backup(animal):
+    if animal == "बिल्ली":
+        return _download("https://cataas.com/cat")
+    if animal == "कुत्ता":
+        r = requests.get("https://dog.ceo/api/breeds/image/random", timeout=30)
+        r.raise_for_status()
+        return _download(r.json()["message"])
+    return None
+
+
+def fetch_photo(animal, eng):
+    for name, fn in (("Pexels", lambda: photo_from_pexels(eng)),
+                     ("backup", lambda: photo_free_backup(animal))):
+        try:
+            img = fn()
+            if img is not None:
+                return img
+        except Exception as e:
+            print("फोटो नहीं मिली (", name, "):", e)
+    return None
 
 
 def emoji_fallback(ch):
@@ -231,12 +269,12 @@ def render_video(photo_img, line, audio, out):
 
 
 def main():
-    animal, emoji = random.choice(list(ANIMALS.items()))
+    animal, (emoji, eng) = random.choice(list(ANIMALS.items()))
     data = ask_gemini(animal)
     print("डायलॉग:", data["line"])
 
     asyncio.run(make_audio(data["line"], "voice.mp3"))
-    photo = fetch_photo(animal) or emoji_fallback(emoji)
+    photo = fetch_photo(animal, eng) or emoji_fallback(emoji)
     render_video(photo, data["line"], "voice.mp3", "reel.mp4")
 
     with open("caption.txt", "w", encoding="utf-8") as f:
