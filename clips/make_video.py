@@ -4,6 +4,7 @@ import json
 import os
 import random
 import subprocess
+import time
 
 import edge_tts
 import requests
@@ -37,18 +38,28 @@ def ask_gemini(animal):
         "साथ में Instagram के लिए एक छोटा कैप्शन और 5 हैशटैग दो। "
         'सिर्फ JSON दो: {"line": "...", "caption": "..."}'
     )
-    r = requests.post(
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
-        headers={"x-goog-api-key": key},
-        json={
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseMimeType": "application/json"},
-        },
-        timeout=60,
-    )
-    r.raise_for_status()
-    text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-    return json.loads(text)
+    models = ["gemini-flash-latest", "gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    last_error = None
+    for attempt in range(4):
+        for model in models:
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                    headers={"x-goog-api-key": key},
+                    json={
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"responseMimeType": "application/json"},
+                    },
+                    timeout=60,
+                )
+                r.raise_for_status()
+                text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return json.loads(text)
+            except Exception as e:
+                last_error = e
+                print("Gemini error:", model, e)
+        time.sleep(15)
+    raise last_error
 
 
 def emoji_image(ch):
