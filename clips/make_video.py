@@ -61,3 +61,59 @@ def emoji_image(ch):
 
 def wrap(text, font, max_w):
     lines, cur = [], ""
+    for word in text.split():
+        test = (cur + " " + word).strip()
+        if font.getlength(test) <= max_w:
+            cur = test
+        else:
+            lines.append(cur)
+            cur = word
+    if cur:
+        lines.append(cur)
+    return lines
+
+
+def make_frame(emoji, line, path):
+    img = Image.new("RGB", (W, H), random.choice(COLORS))
+    img.paste(emoji_image(emoji), ((W - 680) // 2, 260), emoji_image(emoji))
+
+    font_path = glob.glob("/usr/share/fonts/**/NotoSansDevanagari-Bold.ttf", recursive=True)[0]
+    try:
+        font = ImageFont.truetype(font_path, 78, layout_engine=ImageFont.Layout.RAQM)
+    except Exception:
+        font = ImageFont.truetype(font_path, 78)
+
+    draw = ImageDraw.Draw(img)
+    y = 1000
+    for l in wrap(line, font, W - 160):
+        draw.text((W // 2, y), l, font=font, fill="white",
+                  stroke_width=6, stroke_fill="black", anchor="ma")
+        y += 140
+    img.save(path)
+
+
+async def make_audio(text, path):
+    await edge_tts.Communicate(text, VOICE).save(path)
+
+
+def main():
+    animal, emoji = random.choice(list(ANIMALS.items()))
+    data = ask_gemini(animal)
+    print("डायलॉग:", data["line"])
+
+    make_frame(emoji, data["line"], "frame.png")
+    asyncio.run(make_audio(data["line"], "voice.mp3"))
+
+    subprocess.run([
+        "ffmpeg", "-y", "-loop", "1", "-i", "frame.png", "-i", "voice.mp3",
+        "-c:v", "libx264", "-tune", "stillimage", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-r", "30", "-shortest", "reel.mp4",
+    ], check=True)
+
+    with open("caption.txt", "w", encoding="utf-8") as f:
+        f.write(data["caption"])
+    print("वीडियो तैयार: reel.mp4")
+
+
+if __name__ == "__main__":
+    main()
