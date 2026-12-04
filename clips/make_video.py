@@ -90,6 +90,47 @@ def _download(url):
     return img
 
 
+def video_from_pexels(eng, path="clip.mp4"):
+    key = os.environ.get("PEXELS_API_KEY")
+    if not key:
+        return None
+    r = requests.get(
+        "https://api.pexels.com/videos/search",
+        params={"query": f"funny {eng}", "orientation": "portrait",
+                "size": "medium", "per_page": 40},
+        headers={"Authorization": key},
+        timeout=30,
+    )
+    r.raise_for_status()
+    vids = [v for v in r.json().get("videos", []) if v.get("duration", 0) >= 3]
+    if not vids:
+        return None
+    pick = random.choice(vids)
+    files = [f for f in pick.get("video_files", [])
+             if f.get("file_type") == "video/mp4" and f.get("width")]
+    if not files:
+        return None
+    files.sort(key=lambda f: abs(f["width"] - 720))
+    print("Pexels वीडियो:", pick.get("user", {}).get("name"), pick.get("url"))
+    with requests.get(files[0]["link"], stream=True, timeout=120,
+                      headers={"User-Agent": "Mozilla/5.0"}) as resp:
+        resp.raise_for_status()
+        with open(path, "wb") as f:
+            for chunk in resp.iter_content(1 << 20):
+                f.write(chunk)
+    return path
+
+
+def open_clip(path, total):
+    return subprocess.Popen([
+        "ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", path,
+        "-t", f"{total:.2f}", "-an",
+        "-vf", f"fps={FPS},scale={PW}:{PH}:force_original_aspect_ratio=increase,"
+               f"crop={PW}:{PH}",
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+    ], stdout=subprocess.PIPE)
+
+
 def photo_from_pexels(eng):
     key = os.environ.get("PEXELS_API_KEY")
     if not key:
@@ -222,10 +263,14 @@ async def make_audio(text, path):
     await edge_tts.Communicate(text, VOICE).save(path)
 
 
-def render_video(photo_img, line, audio, out):
+def render_video(photo_img, line, audio, out, clip_path=None):
     total = audio_duration(audio) + 0.6
     words = line.split()
     times = word_times(words, total - 0.6)
+    clip = open_clip(clip_path, total) if clip_path else None
+    last_frame = None
+    if photo_img is None:
+        photo_img = emoji_fallback("🐾")
     photo = prepare_photo(photo_img)
     tw, th = photo.size
     mask = Image.new("L", (PW, PH), 0)
@@ -248,11 +293,18 @@ def render_video(photo_img, line, audio, out):
         img = background(t, hue0)
         draw_bubbles(img, t, seeds)
 
-        z = 1 + 0.15 * (t / total)
-        cw, ch = tw / z, th / z
-        x0 = max(0, min(tw - cw, tw / 2 - cw / 2 + math.sin(t * 0.7) * 25))
-        y0 = max(0, min(th - ch, th / 2 - ch / 2))
-        p = photo.resize((PW, PH), Image.BILINEAR, box=(x0, y0, x0 + cw, y0 + ch))
+        p = None
+        if clip:
+            data = clip.stdout.read(PW * PH * 3)
+            if len(data) == PW * PH * 3:
+                last_frame = Image.frombytes("RGB", (PW, PH), data)
+            p = last_frame
+        if p is None:
+            z = 1 + 0.15 * (t / total)
+            cw, ch = tw / z, th / z
+            x0 = max(0, min(tw - cw, tw / 2 - cw / 2 + math.sin(t * 0.7) * 25))
+            y0 = max(0, min(th - ch, th / 2 - ch / 2))
+            p = photo.resize((PW, PH), Image.BILINEAR, box=(x0, y0, x0 + cw, y0 + ch))
         px, py = (W - PW) // 2, int(90 + math.sin(t * 3) * 8)
         ImageDraw.Draw(img).rounded_rectangle(
             (px - 10, py - 10, px + PW + 10, py + PH + 10), radius=50, fill="white")
@@ -266,6 +318,8 @@ def render_video(photo_img, line, audio, out):
         ff.stdin.write(img.tobytes())
     ff.stdin.close()
     ff.wait()
+    if clip:
+        clip.kill()
 
 
 def main():
@@ -274,8 +328,15 @@ def main():
     print("डायलॉग:", data["line"])
 
     asyncio.run(make_audio(data["line"], "voice.mp3"))
-    photo = fetch_photo(animal, eng) or emoji_fallback(emoji)
-    render_video(photo, data["line"], "voice.mp3", "reel.mp4")
+    clip = None
+    try:
+        clip = video_from_pexels(eng)
+    except Exception as e:
+        print("वीडियो क्लिप नहीं मिली:", e)
+    photo = None
+    if not clip:
+        photo = fetch_photo(animal, eng) or emoji_fallback(emoji)
+    render_video(photo, data["line"], "voice.mp3", "reel.mp4", clip_path=clip)
 
     with open("caption.txt", "w", encoding="utf-8") as f:
         f.write(data["caption"])
