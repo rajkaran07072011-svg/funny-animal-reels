@@ -19,12 +19,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg fonts-noto-core fonts-noto-color-emoji libraqm0 libfribidi0
-          pip install edge-tts requests pillow
+          pip install edge-tts requests pillow numpy
 
       - name: Make video
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: python clips/make_video.py
+        run: python make_video.py
 
       - uses: actions/upload-artifact@v4
         with:
